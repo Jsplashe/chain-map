@@ -1,17 +1,19 @@
 #!/usr/bin/env node
 /**
- * Run workspace foundation migration against your Supabase database.
+ * Run all migrations in supabase/migrations against your Supabase database.
+ * Migrations are discovered by listing .sql files, sorted by filename, and executed in order.
  * Requires SUPABASE_DB_URL or DATABASE_URL in .env.local (from Supabase Dashboard → Project Settings → Database → Connection string → URI).
- * Usage: npm run db:migrate   (loads .env.local via dotenv)
+ * Usage: npm run db:migrate
  */
 
-import { readFileSync } from "fs";
+import { readdirSync, readFileSync } from "fs";
 import { fileURLToPath } from "url";
 import { dirname, join } from "path";
 import pg from "pg";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, "..");
+const migrationsDir = join(root, "supabase/migrations");
 
 // Load .env.local so SUPABASE_DB_URL / DATABASE_URL are available
 try {
@@ -39,20 +41,34 @@ if (!dbUrl || !dbUrl.startsWith("postgres")) {
   process.exit(1);
 }
 
-const migrationPath = join(root, "supabase/migrations/20250308000000_workspace_foundation.sql");
-let sql;
+// Discover all .sql files and sort by filename (timestamp prefix gives correct order)
+let files;
 try {
-  sql = readFileSync(migrationPath, "utf8");
+  files = readdirSync(migrationsDir)
+    .filter((f) => f.endsWith(".sql"))
+    .sort();
 } catch (e) {
-  console.error("Migration file not found:", migrationPath);
+  console.error("Migrations directory not found:", migrationsDir);
   process.exit(1);
+}
+
+if (files.length === 0) {
+  console.log("No migration files in supabase/migrations.");
+  process.exit(0);
 }
 
 const client = new pg.Client({ connectionString: dbUrl });
 try {
   await client.connect();
-  await client.query(sql);
-  console.log("Migration completed. Tables: profiles, workspaces, workspace_members.");
+
+  for (const file of files) {
+    const path = join(migrationsDir, file);
+    const sql = readFileSync(path, "utf8");
+    await client.query(sql);
+    console.log("Applied:", file);
+  }
+
+  console.log(`Migration completed. Applied ${files.length} migration(s): ${files.join(", ")}`);
 } catch (e) {
   console.error("Migration failed:", e.message);
   process.exit(1);
