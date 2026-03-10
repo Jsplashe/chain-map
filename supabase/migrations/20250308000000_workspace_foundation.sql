@@ -37,7 +37,17 @@ create unique index if not exists workspaces_slug_key on public.workspaces (slug
 -- =============================================================================
 -- WORKSPACE_MEMBERS (user <-> workspace; supports future team/roles)
 -- =============================================================================
-create type public.workspace_role as enum ('owner', 'admin', 'member');
+do $$
+begin
+  if not exists (
+    select 1 from pg_type t
+    join pg_namespace n on n.oid = t.typnamespace
+    where n.nspname = 'public' and t.typname = 'workspace_role'
+  ) then
+    create type public.workspace_role as enum ('owner', 'admin', 'member');
+  end if;
+end
+$$ language plpgsql;
 
 create table if not exists public.workspace_members (
   id uuid primary key default gen_random_uuid(),
@@ -61,20 +71,23 @@ alter table public.profiles enable row level security;
 alter table public.workspaces enable row level security;
 alter table public.workspace_members enable row level security;
 
--- Profiles: users can read/update own row; insert own on signup
+-- Profiles: drop if exists so migration is idempotent
+drop policy if exists "Users can view own profile" on public.profiles;
+drop policy if exists "Users can update own profile" on public.profiles;
+drop policy if exists "Users can insert own profile" on public.profiles;
+
 create policy "Users can view own profile"
-  on public.profiles for select
-  using (auth.uid() = id);
-
+  on public.profiles for select using (auth.uid() = id);
 create policy "Users can update own profile"
-  on public.profiles for update
-  using (auth.uid() = id);
-
+  on public.profiles for update using (auth.uid() = id);
 create policy "Users can insert own profile"
-  on public.profiles for insert
-  with check (auth.uid() = id);
+  on public.profiles for insert with check (auth.uid() = id);
 
--- Workspaces: creator or members can read; members can update
+-- Workspaces
+drop policy if exists "Creator or members can view workspace" on public.workspaces;
+drop policy if exists "Members can update workspace" on public.workspaces;
+drop policy if exists "Authenticated users can create workspace" on public.workspaces;
+
 create policy "Creator or members can view workspace"
   on public.workspaces for select
   using (
@@ -84,7 +97,6 @@ create policy "Creator or members can view workspace"
       where wm.workspace_id = workspaces.id and wm.user_id = auth.uid()
     )
   );
-
 create policy "Members can update workspace"
   on public.workspaces for update
   using (
@@ -93,13 +105,13 @@ create policy "Members can update workspace"
       where wm.workspace_id = workspaces.id and wm.user_id = auth.uid()
     )
   );
-
--- Workspace insert: authenticated users create with created_by = self
 create policy "Authenticated users can create workspace"
-  on public.workspaces for insert
-  with check (auth.uid() = created_by);
+  on public.workspaces for insert with check (auth.uid() = created_by);
 
--- Workspace_members: members can view; users can insert self as owner
+-- Workspace_members
+drop policy if exists "Members can view workspace_members" on public.workspace_members;
+drop policy if exists "Users can join workspace as owner (first workspace)" on public.workspace_members;
+
 create policy "Members can view workspace_members"
   on public.workspace_members for select
   using (
@@ -107,7 +119,6 @@ create policy "Members can view workspace_members"
       select wm.workspace_id from public.workspace_members wm where wm.user_id = auth.uid()
     )
   );
-
 create policy "Users can join workspace as owner (first workspace)"
   on public.workspace_members for insert
   with check (auth.uid() = user_id and role = 'owner');

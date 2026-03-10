@@ -1,0 +1,4 @@
+# Minimal config for Supabase CLI (link + db push).
+# Link: npx supabase link --project-ref YOUR_PROJECT_REF
+# Then: npx supabase db push
+project_id = "chain-map"
